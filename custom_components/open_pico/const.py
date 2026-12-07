@@ -10,6 +10,8 @@ CLOUD_COMMAND_DELAY = 3
 
 # Polaris local TCP: the CU's network stack is fragile, poll gently
 POLARIS_SCAN_INTERVAL = 60
+POLARIS_MASTER_MIN_TEMP = 16.0
+POLARIS_MASTER_MAX_TEMP = 31.0
 
 
 def entry_scan_interval(entry) -> int:

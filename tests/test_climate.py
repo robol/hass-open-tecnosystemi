@@ -104,14 +104,14 @@ class TestPolarisMainClimateHvacAction:
         assert main_climate.hvac_action == HVACAction.FAN
 
 
-class TestPolarisMainClimateCurrentTemp:
-    def test_current_temperature(self, main_climate, polaris_coordinator):
+class TestPolarisMainClimateTargetTemp:
+    def test_target_temperature(self, main_climate, polaris_coordinator):
         polaris_coordinator.data.device.t_can = 19.5
-        assert main_climate.native_current_temperature == 19.5
+        assert main_climate.native_target_temperature == 19.5
 
-    def test_current_temperature_none(self, main_climate, polaris_coordinator):
+    def test_target_temperature_none(self, main_climate, polaris_coordinator):
         polaris_coordinator.data.device.t_can = None
-        assert main_climate.native_current_temperature is None
+        assert main_climate.native_target_temperature is None
 
 
 class TestPolarisMainClimateControl:

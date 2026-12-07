@@ -52,6 +52,7 @@ One per Polaris CU. Controls the whole machine.
 |---------|-----------|
 | Turn on / off | ✅ |
 | HVAC modes | ✅ |
+| Target temperature | ✅ (16–31 °C, step 1) |
 
 **HVAC modes:**
 
@@ -63,7 +64,17 @@ One per Polaris CU. Controls the whole machine.
 | `fan_only` | Ventilazione (ventilation) |
 | `off` | Machine off |
 
-The current temperature shows the canal temperature.
+The target temperature is the ducted unit's `t_can` setpoint, as in
+`robol/tecnosystemi`. The master has no measured current temperature; individual
+zone entities report their room temperatures.
+
+Setting the master target sends `upd_cu` with the temperature in tenths of a
+degree (for example 23 °C becomes `t_can:230`). Power, operating mode, and winter/
+summer settings are preserved. An optional `hvac_mode` in `climate.set_temperature`
+changes the mode and target together in one command; an explicit mode turns the
+machine on, while `off` turns it off. A temperature-only request preserves power.
+The existing command lock, settle delay and refresh apply. The UI target follows
+the controller's next reported value.
 
 ---
 

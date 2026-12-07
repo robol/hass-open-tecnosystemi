@@ -7,14 +7,21 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
+from math import isfinite
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from open_polaris_local_api import PolarisLocalClient, PolarisApiError, PolarisDevice, PolarisZone
 
-from .const import DOMAIN, POLARIS_SCAN_INTERVAL
+from .const import (
+    DOMAIN,
+    POLARIS_MASTER_MAX_TEMP,
+    POLARIS_MASTER_MIN_TEMP,
+    POLARIS_SCAN_INTERVAL,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -381,6 +388,51 @@ class PolarisCoordinator(DataUpdateCoordinator[PolarisData]):
     async def async_set_heating_mode(self) -> None:
         """Switch to heating mode."""
         await self._command(self.client.set_heating_mode())
+
+    async def async_set_master_temperature(
+        self,
+        temperature: float,
+        *,
+        is_off: bool | None = None,
+        is_cooling: bool | None = None,
+        operating_mode: int | None = None,
+    ) -> None:
+        """Set t_can while preserving the other CU settings unless overridden."""
+        if not isfinite(temperature) or not (
+            POLARIS_MASTER_MIN_TEMP <= temperature <= POLARIS_MASTER_MAX_TEMP
+        ):
+            raise HomeAssistantError(
+                f"Master target must be between {POLARIS_MASTER_MIN_TEMP} "
+                f"and {POLARIS_MASTER_MAX_TEMP} °C"
+            )
+
+        async def send() -> None:
+            # Build under the TCP lock, from the latest complete state. upd_cu
+            # replaces all settings, so omitted fields would reset the machine.
+            dev = self.polaris_device
+            if dev is None:
+                raise HomeAssistantError("No Polaris state available for master update")
+            command = {
+                "c": "upd_cu",
+                "pin": self.client.pin,
+                "is_off": int(dev.is_off if is_off is None else is_off),
+                "is_cool": int(dev.is_cooling if is_cooling is None else is_cooling),
+                "cool_mod": dev.operating_mode if operating_mode is None else operating_mode,
+                "t_can": round(temperature * 10),
+                "f_inv": dev.f_inv,
+                "f_est": dev.f_est,
+            }
+            # open-polaris-local-api 2.1.0 has no t_can argument on update_cu.
+            # Reuse its transport (including retries) without mutating its cache.
+            response = await self.client._send_command_with_retry(command)
+            if response is None:
+                raise HomeAssistantError("No response to Polaris master temperature update")
+            if not self._cloud and response.get("res") != 1:
+                raise HomeAssistantError(
+                    f"Polaris rejected master temperature update: res={response.get('res')}"
+                )
+
+        await self._command(send())
 
     # ─── Control methods: zone-level ─────────────────────────────────
 

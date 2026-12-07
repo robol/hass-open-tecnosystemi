@@ -13,6 +13,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityFeature,
     HVACAction,
@@ -28,7 +29,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from open_polaris_local_api import PolarisZone
 
-from .const import DOMAIN
+from .const import DOMAIN, POLARIS_MASTER_MAX_TEMP, POLARIS_MASTER_MIN_TEMP
 from .polaris_coordinator import PolarisCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -97,8 +98,12 @@ class PolarisMainClimate(CoordinatorEntity[PolarisCoordinator], ClimateEntity):
     _attr_has_entity_name = True
     _attr_name = None
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_target_temperature_step = 1.0
+    _attr_min_temp = POLARIS_MASTER_MIN_TEMP
+    _attr_max_temp = POLARIS_MASTER_MAX_TEMP
     _attr_supported_features = (
-        ClimateEntityFeature.TURN_ON
+        ClimateEntityFeature.TARGET_TEMPERATURE
+        | ClimateEntityFeature.TURN_ON
         | ClimateEntityFeature.TURN_OFF
     )
     _attr_hvac_modes = [
@@ -157,10 +162,24 @@ class PolarisMainClimate(CoordinatorEntity[PolarisCoordinator], ClimateEntity):
         return HVACAction.IDLE
 
     @property
-    def native_current_temperature(self) -> float | None:
-        """Return canal temperature if available."""
+    def native_target_temperature(self) -> float | None:
+        """Return the ducted unit's setpoint; t_can is not a measured temperature."""
         dev = self._device
         return float(dev.t_can) if dev and dev.t_can is not None else None
+
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        """Set the master target, optionally changing HVAC mode in the same command."""
+        temperature = kwargs.get(ATTR_TEMPERATURE)
+        if temperature is None:
+            return
+        settings: dict[str, Any] = {}
+        hvac_mode = kwargs.get(ATTR_HVAC_MODE)
+        if hvac_mode == HVACMode.OFF:
+            settings["is_off"] = True
+        elif hvac_mode is not None:
+            is_cooling, mode = _HVAC_TO_CU[hvac_mode]
+            settings.update(is_off=False, is_cooling=is_cooling, operating_mode=mode)
+        await self._coordinator.async_set_master_temperature(temperature, **settings)
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         _LOGGER.debug("[%s] set_hvac_mode: %s", self._coordinator.device_name, hvac_mode)
