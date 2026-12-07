@@ -58,6 +58,7 @@ async def async_setup_entry(
         for zone in zones:
             entities.append(PolarisZoneTemperatureSensor(coordinator, zone.zone_id))
             entities.append(PolarisZoneHumiditySensor(coordinator, zone.zone_id))
+            entities.append(PolarisZoneShutterSensor(coordinator, zone.zone_id))
         async_add_entities(entities)
 
 
@@ -334,6 +335,85 @@ class PolarisZoneHumiditySensor(CoordinatorEntity, SensorEntity):
     def native_value(self) -> float | None:
         zone = self._zone
         return zone.humidity if zone else None
+
+    @property
+    def device_info(self):
+        dev = self.coordinator.data.device if self.coordinator.data else None
+        return {
+            "identifiers": {(DOMAIN, f"polaris_{self._coordinator.serial}")},
+            "name": dev.name if dev else f"Polaris {self._coordinator.serial}",
+            "manufacturer": "Tecnosystemi",
+            "model": "Polaris 5X",
+        }
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self.async_write_ha_state()
+
+
+class PolarisZoneShutterSensor(CoordinatorEntity, SensorEntity):
+    """Reported damper opening, using the cloud integration's four-level mapping."""
+
+    _attr_translation_key = "polaris_shutter_position"
+    _attr_native_unit_of_measurement = UnitOfRatio.PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 0
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator, zone_id: int):
+        super().__init__(coordinator)
+        self._zone_id = zone_id
+        self._coordinator = coordinator
+        self._attr_unique_id = f"polaris_{coordinator.serial}_zone_{zone_id}_shutter"
+        zone = self._zone
+        self._attr_translation_placeholders = {
+            "zone": zone.name.strip() if zone else f"Zone {zone_id}",
+        }
+
+    @property
+    def _zone(self):
+        if self.coordinator.data:
+            for zone in self.coordinator.data.zones:
+                if zone.zone_id == self._zone_id:
+                    return zone
+        return None
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._zone is not None
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the reported opening, never the requested shu_set/EV_set."""
+        zone = self._zone
+        if zone is None:
+            return None
+        detail = self._coordinator.zone_details.get(self._zone_id, {})
+        try:
+            value = int(detail.get("shu", zone.serranda))
+            # MiniDiscovery2X reports its damper through EV instead of shu.
+            # EV alone can be a valve: require EV_set to identify this layout,
+            # just as the climate entity does when enabling damper controls.
+            if value == -1 and int(detail.get("EV_set", -1)) >= 0:
+                value = int(detail.get("EV", -1))
+        except (TypeError, ValueError):
+            return None
+        if value < 0:
+            return None
+
+        # Match robol/tecnosystemi: remove the mode flags, then scale 0..3
+        # to 0..100%. Missing/unsupported values must not become false positions.
+        level = value & 0x0F
+        return level * 100.0 / 3.0 if level <= 3 else None
+
+    @property
+    def icon(self) -> str:
+        position = self.native_value
+        if position == 0:
+            return "mdi:valve-closed"
+        if position == 100:
+            return "mdi:valve-open"
+        return "mdi:valve"
 
     @property
     def device_info(self):
