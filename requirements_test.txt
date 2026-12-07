@@ -1,4 +1,4 @@
 pytest-homeassistant-custom-component
 pytest-asyncio
 open-pico-local-api==2.10.0
-open-polaris-local-api==2.1.0
+open-polaris-local-api @ https://github.com/robol/open-polaris-local-api/archive/c14ae7d4407ee3426ea066c93c8983bcf1c6282f.zip

@@ -76,6 +76,12 @@ machine on, while `off` turns it off. A temperature-only request preserves power
 The existing command lock, settle delay and refresh apply. The UI target follows
 the controller's next reported value.
 
+Master target control uses the public `update_cu(t_can=...)` API from
+[robol/open-polaris-local-api#1](https://github.com/robol/open-polaris-local-api/pull/1).
+Until that API is published, the integration manifest and test requirements pin
+the same immutable library commit from the fork. Replace both pins with the
+published package version once a release containing that change is available.
+
 ---
 
 ### Climate — Zone (`climate.<name>_<zone_name>`)

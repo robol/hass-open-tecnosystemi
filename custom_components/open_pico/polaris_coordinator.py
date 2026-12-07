@@ -407,30 +407,16 @@ class PolarisCoordinator(DataUpdateCoordinator[PolarisData]):
             )
 
         async def send() -> None:
-            # Build under the TCP lock, from the latest complete state. upd_cu
-            # replaces all settings, so omitted fields would reset the machine.
-            dev = self.polaris_device
-            if dev is None:
+            # Check under the lock: update_cu fills omitted fields from the
+            # client's latest cached state, so do not send before the first poll.
+            if self.polaris_device is None:
                 raise HomeAssistantError("No Polaris state available for master update")
-            command = {
-                "c": "upd_cu",
-                "pin": self.client.pin,
-                "is_off": int(dev.is_off if is_off is None else is_off),
-                "is_cool": int(dev.is_cooling if is_cooling is None else is_cooling),
-                "cool_mod": dev.operating_mode if operating_mode is None else operating_mode,
-                "t_can": round(temperature * 10),
-                "f_inv": dev.f_inv,
-                "f_est": dev.f_est,
-            }
-            # open-polaris-local-api 2.1.0 has no t_can argument on update_cu.
-            # Reuse its transport (including retries) without mutating its cache.
-            response = await self.client._send_command_with_retry(command)
-            if response is None:
-                raise HomeAssistantError("No response to Polaris master temperature update")
-            if not self._cloud and response.get("res") != 1:
-                raise HomeAssistantError(
-                    f"Polaris rejected master temperature update: res={response.get('res')}"
-                )
+            await self.client.update_cu(
+                t_can=temperature,
+                is_off=is_off,
+                is_cooling=is_cooling,
+                operating_mode=operating_mode,
+            )
 
         await self._command(send())
 
