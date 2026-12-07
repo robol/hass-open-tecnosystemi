@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, PropertyMock
 import pytest
 
 from custom_components.open_pico.sensor import (
+    async_setup_entry,
     PicoTemperatureSensor,
     PicoHumiditySensor,
     PicoAirQualitySensor,
@@ -13,6 +14,7 @@ from custom_components.open_pico.sensor import (
     PicoECO2Sensor,
     PolarisZoneTemperatureSensor,
     PolarisZoneHumiditySensor,
+    PolarisZoneShutterSensor,
     PolarisOperatingModeSensor,
 )
 from custom_components.open_pico.const import DOMAIN, POLARIS_COOLING_MODES
@@ -264,3 +266,118 @@ class TestPolarisOperatingModeSensor:
     def test_device_info_sw_version(self, sensor, polaris_coordinator):
         info = sensor.device_info
         assert info["sw_version"] == polaris_coordinator.data.device.fw_ver
+
+
+class TestPolarisZoneShutterSensor:
+    @pytest.fixture
+    def sensor(self, polaris_coordinator):
+        return PolarisZoneShutterSensor(polaris_coordinator, 1)
+
+    @pytest.mark.parametrize("raw,expected", [
+        (0, 0), (1, 100 / 3), (2, 200 / 3), (3, 100),
+        (16, 0), (17, 100 / 3), (18, 200 / 3), (19, 100),
+        (32, 0), (33, 100 / 3), (34, 200 / 3), (35, 100),
+        ("2", 200 / 3),
+    ])
+    def test_cloud_mapping_and_mode_flags(self, sensor, polaris_coordinator, raw, expected):
+        # Cloud/status values work even before the zone-detail cache is filled.
+        polaris_coordinator.data.zones[0].serranda = raw
+        assert sensor.native_value == pytest.approx(expected)
+
+    def test_reads_reported_position_from_latest_details(self, sensor, polaris_coordinator):
+        polaris_coordinator.data.zones[0].serranda = 3
+        polaris_coordinator._zone_details[1] = {"shu": 1, "shu_set": 2}
+        assert sensor.native_value == pytest.approx(100 / 3)
+
+        polaris_coordinator._zone_details[1] = {"shu": 0, "shu_set": 3}
+        sensor._handle_coordinator_update()
+        assert sensor.native_value == 0
+        sensor.async_write_ha_state.assert_called_once()
+
+    def test_mini_discovery_reads_ev_not_ev_set(self, sensor, polaris_coordinator):
+        polaris_coordinator._zone_details[1] = {
+            "shu": -1, "shu_set": -1, "EV": 2, "EV_set": 3,
+        }
+        assert sensor.native_value == pytest.approx(200 / 3)
+
+    def test_stealth_uses_shu_instead_of_valve_ev(self, sensor, polaris_coordinator):
+        polaris_coordinator._zone_details[1] = {
+            "shu": 1, "shu_set": 3, "EV": 0, "EV_set": 0,
+        }
+        assert sensor.native_value == pytest.approx(100 / 3)
+
+    @pytest.mark.parametrize("detail", [
+        {"shu": -1, "EV": 2},  # EV alone can be a valve, including in cloud mode.
+        {"shu": -1, "EV": 2, "EV_set": -1},
+        {"shu": -1, "EV_set": 3},  # Never substitute the requested position.
+        {"shu": -1, "EV": -1, "EV_set": 3},
+        {"shu": -1, "EV": None, "EV_set": 3},
+        {"shu": -1, "EV": 2, "EV_set": None},
+    ])
+    def test_absent_or_incomplete_damper_details(self, sensor, polaris_coordinator, detail):
+        polaris_coordinator._zone_details[1] = detail
+        assert sensor.native_value is None
+
+    @pytest.mark.parametrize("raw", [-1, -2, None, "invalid", 4, 7, 15, 20])
+    def test_missing_or_unsupported_position_is_unknown(self, sensor, polaris_coordinator, raw):
+        polaris_coordinator.data.zones[0].serranda = raw
+        assert sensor.native_value is None
+
+    def test_details_can_arrive_after_sensor_creation(self, sensor, polaris_coordinator):
+        polaris_coordinator.data.zones[0].serranda = -1
+        assert sensor.native_value is None
+        assert sensor.available
+
+        polaris_coordinator._zone_details[1] = {"shu": 3, "shu_set": 0}
+        assert sensor.native_value == 100
+
+    @pytest.mark.parametrize("raw,icon", [
+        (0, "mdi:valve-closed"), (1, "mdi:valve"),
+        (3, "mdi:valve-open"), (-1, "mdi:valve"),
+    ])
+    def test_position_icons(self, sensor, polaris_coordinator, raw, icon):
+        polaris_coordinator.data.zones[0].serranda = raw
+        assert sensor.icon == icon
+
+    def test_unavailable_without_data(self, sensor, polaris_coordinator):
+        polaris_coordinator.data = None
+        assert sensor.native_value is None
+        assert not sensor.available
+
+    def test_unavailable_when_zone_removed(self, sensor, polaris_coordinator):
+        polaris_coordinator.data.zones = []
+        assert sensor.native_value is None
+        assert not sensor.available
+
+    def test_unavailable_when_coordinator_update_failed(self, sensor, polaris_coordinator):
+        polaris_coordinator.last_update_success = False
+        assert not sensor.available
+
+    def test_entity_identity_and_display(self, sensor, polaris_coordinator):
+        assert sensor.unique_id == f"polaris_{polaris_coordinator.serial}_zone_1_shutter"
+        assert sensor.translation_key == "polaris_shutter_position"
+        assert sensor.translation_placeholders == {"zone": "Living Room"}
+        assert sensor.native_unit_of_measurement == "%"
+        assert sensor.suggested_display_precision == 0
+        assert (DOMAIN, f"polaris_{polaris_coordinator.serial}") in sensor.device_info["identifiers"]
+
+
+async def test_setup_creates_shutter_sensor_for_every_polaris_zone(
+    mock_hass, polaris_config_entry, polaris_coordinator,
+):
+    # Create sensors before delayed zone details arrive, so users do not need
+    # to reload the integration to discover their damper position sensors.
+    mock_hass.data[DOMAIN] = {
+        polaris_config_entry.entry_id: {"coordinator": polaris_coordinator},
+    }
+    add_entities = MagicMock()
+
+    await async_setup_entry(mock_hass, polaris_config_entry, add_entities)
+
+    entities = add_entities.call_args.args[0]
+    shutters = [e for e in entities if isinstance(e, PolarisZoneShutterSensor)]
+    assert {e.unique_id for e in shutters} == {
+        f"polaris_{polaris_coordinator.serial}_zone_1_shutter",
+        f"polaris_{polaris_coordinator.serial}_zone_2_shutter",
+    }
+    assert len(entities) == 7  # Operating mode, plus temperature/humidity/shutter per zone.

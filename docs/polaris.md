@@ -91,8 +91,23 @@ The damper data is read from the CU a few zones at a time after setup, so the sw
 | `sensor.<name>_operating_mode` | CU mode: `heating`, `cooling`, `dehumidification`, `ventilation` |
 | `sensor.<name>_<zone_name>_temperature` | Zone temperature (°C) |
 | `sensor.<name>_<zone_name>_humidity` | Zone humidity (%) |
+| `sensor.<name>_<zone_name>_shutter_position` | Reported damper opening (%) |
 
 `sensor.<name>_operating_mode` also has these attributes: `operating_mode_id`, `is_cooling`, `is_off`, `firmware`, `serial`.
+
+The shutter position sensor uses the same mapping as `robol/tecnosystemi`: mask
+the raw value with `0x0F`, then convert levels 0/1/2/3 to 0/33/67/100% (rounded
+for display). It reads the reported `shu` value, or `EV` on MiniDiscovery2X zones
+identified by `EV_set`, rather than the requested setting. These are discrete
+opening levels, not a continuous position measurement.
+Changing the swing setting updates the climate control immediately; the position
+sensor retains the last reported opening until new device data arrives.
+
+The sensor uses the coordinator's existing state and zone-detail cache, adding no
+network requests. Local readings may initially be unknown until zone details
+arrive and follow the existing incremental refresh schedule. Missing, absent
+(`-1`) or unsupported opening levels remain unknown. Cloud mode uses `Serranda`
+when provided; `EV` alone is not treated as a damper because it can be a valve.
 
 ---
 

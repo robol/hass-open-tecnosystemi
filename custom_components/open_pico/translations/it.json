@@ -207,6 +207,9 @@
       "eco2": {
         "name": "eCO2"
       },
+      "polaris_shutter_position": {
+        "name": "{zone} Posizione Serranda"
+      },
       "polaris_operating_mode": {
         "name": "Modalità Operativa",
         "state": {

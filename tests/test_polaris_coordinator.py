@@ -366,7 +366,7 @@ class TestPolarisSetZoneSerranda:
         detail_coordinator._zone_details[1] = dict(MINI_DETAIL)
         await detail_coordinator.async_set_zone_serranda(1, 3)
         detail = detail_coordinator.zone_details[1]
-        assert (detail["EV"], detail["EV_set"]) == (3, 3)
+        assert (detail["EV"], detail["EV_set"]) == (2, 3)
         assert (detail["shu"], detail["shu_set"]) == (-1, -1)
 
     async def test_stealth_cache_writes_shu_only(self, detail_coordinator):
@@ -374,7 +374,7 @@ class TestPolarisSetZoneSerranda:
         detail_coordinator._zone_details[1] = dict(STEALTH_DETAIL)
         await detail_coordinator.async_set_zone_serranda(1, 3)
         detail = detail_coordinator.zone_details[1]
-        assert (detail["shu"], detail["shu_set"]) == (3, 3)
+        assert (detail["shu"], detail["shu_set"]) == (1, 3)
         assert (detail["EV"], detail["EV_set"]) == (0, 0)
 
     async def test_cache_updated_and_pushed_before_refresh(self, detail_coordinator):
@@ -392,6 +392,25 @@ class TestPolarisSetZoneSerranda:
         await detail_coordinator.async_set_zone_serranda(1, 3)
         detail_coordinator.async_update_listeners.assert_not_called()
         assert 1 not in detail_coordinator.zone_details
+
+    @pytest.mark.parametrize("detail,expected", [
+        (MINI_DETAIL, 200 / 3), (STEALTH_DETAIL, 100 / 3),
+    ])
+    async def test_command_changes_swing_setting_without_faking_position(
+        self, detail_coordinator, detail, expected,
+    ):
+        from custom_components.open_pico.climate import PolarisZoneClimate
+        from custom_components.open_pico.sensor import PolarisZoneShutterSensor
+
+        detail_coordinator._zone_details[1] = dict(detail)
+        sensor = PolarisZoneShutterSensor(detail_coordinator, 1)
+        climate = PolarisZoneClimate(detail_coordinator, 1)
+
+        await detail_coordinator.async_set_zone_serranda(1, 3)
+        climate._handle_coordinator_update()
+
+        assert climate.swing_mode == "A3"
+        assert sensor.native_value == pytest.approx(expected)
 
 
 @pytest.fixture

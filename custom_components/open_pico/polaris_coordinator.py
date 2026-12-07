@@ -446,17 +446,19 @@ class PolarisCoordinator(DataUpdateCoordinator[PolarisData]):
             finally:
                 zone.serranda = old_serranda
 
-        # Update the cache before the refresh so the UI shows the new position
-        # immediately. Write only the fields the module uses: shu on Stealth2X,
-        # EV on MiniDiscovery2X (shu == -1). Writing shu there would make the
-        # merge set zone.serranda and add shu_set to every later command; writing
-        # EV on Stealth2X would overwrite its valve state.
+        # Update the requested setting before the refresh so the climate UI
+        # responds immediately. Keep shu/EV at the last reported position for
+        # the shutter sensor until new device data arrives. Use shu_set on
+        # Stealth2X, EV_set on MiniDiscovery2X (shu == -1). Writing shu on
+        # MiniDiscovery2X would make the merge set zone.serranda and add shu_set
+        # to every later command; writing EV on Stealth2X would overwrite its
+        # valve state.
         detail = self._zone_details.get(zone_id)
         if detail:
             if detail.get("shu", -1) != -1:
-                detail["shu"] = detail["shu_set"] = value
+                detail["shu_set"] = value
             else:
-                detail["EV"] = detail["EV_set"] = value
+                detail["EV_set"] = value
             self.async_update_listeners()
 
         # Serranda needs more time to settle than other commands.
